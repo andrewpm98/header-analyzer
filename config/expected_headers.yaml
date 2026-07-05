@@ -1,0 +1,187 @@
+# ============================================================
+# config/expected_headers.yaml
+# ------------------------------------------------------------
+# Tabla de cabeceras de seguridad HTTP esperadas.
+# Este fichero es la "fuente de la verdad" de las reglas.
+# Añadir una cabecera nueva = añadir un bloque aquí, sin tocar
+# ningún .py.
+#
+# Campos de cada regla:
+#   name:            nombre exacto de la cabecera HTTP (case-insensitive)
+#   type:            "header" | "cookie_flag"
+#   severity:        Alta | Media | Baja | Informativa
+#   check:           tipo de validación a aplicar (ver rules.py):
+#                       - "presence"      -> solo comprobar que existe
+#                       - "min_max_age"   -> HSTS: max-age >= valor
+#                       - "allowed_values"-> el valor debe estar en la lista
+#                       - "forbidden_substrings" -> el valor NO debe contener
+#                                                    ninguna de estas cadenas
+#                       - "absence"       -> mejor si NO está presente
+#                                            (fuga de información, ej. Server)
+#   params:          parámetros específicos de cada check (ver abajo)
+#   description:     explicación corta de qué es y por qué importa
+#   recommendation:  cómo arreglarlo, con ejemplo de valor correcto
+# ============================================================
+
+headers:
+
+  - name: Strict-Transport-Security
+    type: header
+    severity: Alta
+    check: min_max_age
+    params:
+      min_seconds: 31536000   # 1 año
+      require_include_subdomains: true
+    description: >
+      HSTS obliga al navegador a comunicarse siempre por HTTPS con este
+      dominio, incluso si el usuario escribe http:// o sigue un enlace
+      antiguo. Sin esta cabecera, un atacante en la misma red (por ejemplo
+      vía ARP Spoofing) puede forzar un downgrade a HTTP y capturar
+      credenciales en texto claro.
+    recommendation: >
+      Añadir la cabecera: Strict-Transport-Security: max-age=31536000;
+      includeSubDomains; preload
+
+  - name: Content-Security-Policy
+    type: header
+    severity: Alta
+    check: forbidden_substrings
+    params:
+      forbidden:
+        - "unsafe-inline"
+        - "unsafe-eval"
+        - "*"
+    description: >
+      CSP restringe desde qué orígenes puede la página cargar scripts,
+      estilos e imágenes, siendo la defensa más efectiva contra ataques
+      de Cross-Site Scripting (XSS). Su ausencia, o el uso de directivas
+      permisivas como 'unsafe-inline', anula gran parte de su protección.
+    recommendation: >
+      Definir una política restrictiva, por ejemplo:
+      Content-Security-Policy: default-src 'self'; script-src 'self';
+      object-src 'none'; frame-ancestors 'none'
+
+  - name: X-Frame-Options
+    type: header
+    severity: Media
+    check: allowed_values
+    params:
+      allowed:
+        - "DENY"
+        - "SAMEORIGIN"
+    description: >
+      Evita que la página se cargue dentro de un <iframe> de un sitio
+      malicioso, lo cual es el vector clásico de ataques de Clickjacking
+      (engañar al usuario para que haga clic en algo distinto de lo que ve).
+    recommendation: >
+      Añadir la cabecera: X-Frame-Options: DENY (o SAMEORIGIN si necesitas
+      embeber la página en tu propio dominio). Nota: si ya tienes CSP con
+      frame-ancestors configurado, esta cabecera es redundante pero
+      recomendable como defensa en profundidad para navegadores antiguos.
+
+  - name: X-Content-Type-Options
+    type: header
+    severity: Media
+    check: allowed_values
+    params:
+      allowed:
+        - "nosniff"
+    description: >
+      Impide que el navegador intente "adivinar" (MIME sniffing) el tipo
+      de contenido de una respuesta, lo cual puede ser abusado para
+      ejecutar un fichero subido por el usuario (ej. una imagen) como si
+      fuera HTML o JavaScript.
+    recommendation: >
+      Añadir la cabecera: X-Content-Type-Options: nosniff
+
+  - name: Referrer-Policy
+    type: header
+    severity: Baja
+    check: forbidden_substrings
+    params:
+      forbidden:
+        - "unsafe-url"
+    description: >
+      Controla cuánta información de la URL de origen se envía al navegar
+      a un enlace externo. Un valor permisivo (unsafe-url) puede filtrar
+      tokens de sesión o rutas internas presentes en la URL a sitios de
+      terceros.
+    recommendation: >
+      Añadir la cabecera: Referrer-Policy: strict-origin-when-cross-origin
+      (o no-referrer para máxima privacidad).
+
+  - name: Permissions-Policy
+    type: header
+    severity: Baja
+    check: presence
+    params: {}
+    description: >
+      Permite deshabilitar explícitamente APIs sensibles del navegador
+      (cámara, micrófono, geolocalización) que la página no necesita,
+      reduciendo la superficie de ataque si se inyecta código malicioso.
+    recommendation: >
+      Añadir, por ejemplo: Permissions-Policy: geolocation=(), camera=(),
+      microphone=()
+
+  - name: Server
+    type: header
+    severity: Informativa
+    check: absence
+    params: {}
+    description: >
+      Revelar el software y versión exacta del servidor (ej. Apache/2.4.41)
+      facilita a un atacante buscar exploits conocidos específicos de esa
+      versión (fingerprinting).
+    recommendation: >
+      Eliminar u ofuscar la cabecera Server (en Apache: ServerTokens Prod;
+      en Nginx: server_tokens off;).
+
+  - name: X-Powered-By
+    type: header
+    severity: Informativa
+    check: absence
+    params: {}
+    description: >
+      Igual que 'Server', revela la tecnología backend (ej. PHP/8.1.2,
+      Express) y facilita el fingerprinting dirigido a esa tecnología.
+    recommendation: >
+      Eliminar esta cabecera en la configuración del framework/servidor
+      (ej. en Express: app.disable('x-powered-by')).
+
+# ============================================================
+# Reglas específicas para cookies (se evalúan por cada
+# Set-Cookie recibido en la respuesta, no una vez global)
+# ============================================================
+cookie_flags:
+
+  - name: Secure
+    severity: Alta
+    description: >
+      Sin el flag Secure, la cookie puede enviarse también por HTTP sin
+      cifrar. Si en algún momento el usuario accede por HTTP (o hay
+      contenido mixto), la cookie de sesión viaja en texto claro y puede
+      ser capturada por cualquiera en la misma red (ver ataques de
+      sniffing con Wireshark vistos en el módulo de forense de red).
+    recommendation: >
+      Añadir el flag Secure a toda cookie de sesión: Set-Cookie: id=...;
+      Secure; HttpOnly; SameSite=Strict
+
+  - name: HttpOnly
+    severity: Alta
+    description: >
+      Sin HttpOnly, la cookie es accesible desde JavaScript
+      (document.cookie). Si la aplicación tiene una vulnerabilidad XSS,
+      el atacante puede robar la cookie de sesión y suplantar al usuario
+      sin conocer su contraseña (Session Hijacking).
+    recommendation: >
+      Añadir el flag HttpOnly a toda cookie de sesión.
+
+  - name: SameSite
+    severity: Media
+    description: >
+      Sin SameSite (o con el valor 'None' sin justificación), la cookie
+      se envía también en peticiones cross-site, lo que facilita ataques
+      de Cross-Site Request Forgery (CSRF).
+    recommendation: >
+      Configurar SameSite=Strict o SameSite=Lax según las necesidades de
+      navegación cross-site de la aplicación.
