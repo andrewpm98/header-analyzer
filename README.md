@@ -184,5 +184,6 @@ añadir una cabecera nueva no requiere tocar ningún fichero `.py`.
 
 ## Créditos
 
-Proyecto educativo desarrollado como práctica del Máster en
-Ciberseguridad & IA — Evolve.
+Proyecto desarrollado aplicando buenas prácticas de seguridad
+ofensiva y defensiva en aplicaciones web, en el marco de una
+formación especializada en Ciberseguridad & IA.
