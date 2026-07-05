@@ -102,6 +102,19 @@ def _add_executive_summary(doc: Document, analysis: AnalysisReport) -> None:
         f"Puntuación de higiene de seguridad obtenida: {analysis.score}/100."
     )
 
+    total_cookies, cookies_ok = analysis.cookie_summary
+    if total_cookies > 0:
+        cookies_word = "cookie" if total_cookies == 1 else "cookies"
+        ok_clause = (
+            "no presentó ningún problema de configuración"
+            if cookies_ok == 1
+            else "no presentaron ningún problema de configuración"
+        )
+        doc.add_paragraph(
+            f"Se evaluaron {total_cookies} {cookies_word} en total, de las "
+            f"cuales {cookies_ok} {ok_clause}."
+        )
+
     table = doc.add_table(rows=1, cols=2)
     table.alignment = WD_TABLE_ALIGNMENT.CENTER
     table.style = "Light Grid Accent 1"
@@ -136,7 +149,7 @@ def _add_finding_section(
     del YAML (fallback).
 
     Devuelve (llm_fue_usado, num_hallazgos_redactados_por_llm) para
-    poder informar al usuario en la CLI/Streamlit de qué modo se usó
+    poder informar al usuario en la CLI/web de qué modo se usó
     realmente.
     """
     _add_heading(doc, "Detalle de Hallazgos", level=1)
@@ -259,7 +272,7 @@ def generate_docx_report(
     nada distinto.
 
     Devuelve un dict con metadatos útiles para la interfaz (CLI o
-    Streamlit):
+    web):
         {
             "path": Path del fichero generado,
             "llm_used": bool,

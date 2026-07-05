@@ -18,7 +18,18 @@
 #                                                    ninguna de estas cadenas
 #                       - "absence"       -> mejor si NO está presente
 #                                            (fuga de información, ej. Server)
+#                       - "csp_must_restrict_scripts" -> específico de CSP:
+#                                            además de no contener cadenas
+#                                            prohibidas, debe tener
+#                                            script-src o default-src (si
+#                                            no, la política no restringe
+#                                            nada aunque esté presente)
 #   params:          parámetros específicos de cada check (ver abajo)
+#   aliases:         (opcional) lista de nombres alternativos bajo los que
+#                     algunos servicios envían la misma cabecera (ej.
+#                     Shopify manda "powered-by" en vez de "X-Powered-By").
+#                     Se comprueba `name` primero y luego cada alias, en
+#                     orden, hasta encontrar uno presente.
 #   description:     explicación corta de qué es y por qué importa
 #   recommendation:  cómo arreglarlo, con ejemplo de valor correcto
 # ============================================================
@@ -45,7 +56,7 @@ headers:
   - name: Content-Security-Policy
     type: header
     severity: Alta
-    check: forbidden_substrings
+    check: csp_must_restrict_scripts
     params:
       forbidden:
         - "unsafe-inline"
@@ -141,6 +152,8 @@ headers:
     severity: Informativa
     check: absence
     params: {}
+    aliases:
+      - "powered-by"
     description: >
       Igual que 'Server', revela la tecnología backend (ej. PHP/8.1.2,
       Express) y facilita el fingerprinting dirigido a esa tecnología.
@@ -151,6 +164,13 @@ headers:
 # ============================================================
 # Reglas específicas para cookies (se evalúan por cada
 # Set-Cookie recibido en la respuesta, no una vez global)
+#
+# Campos adicionales `non_sensitive_severity` / `non_sensitive_description`
+# (opcionales, solo en Secure/HttpOnly): se usan en vez de `severity`/
+# `description` cuando la cookie NO es "sensible" según la heurística de
+# nombre en rules.py (session, sess, token, auth, csrf, sid, login). Si
+# una regla no define estos campos (ej. SameSite), se aplica siempre
+# `severity`/`description` sin importar el nombre de la cookie.
 # ============================================================
 cookie_flags:
 
@@ -165,6 +185,13 @@ cookie_flags:
     recommendation: >
       Añadir el flag Secure a toda cookie de sesión: Set-Cookie: id=...;
       Secure; HttpOnly; SameSite=Strict
+    non_sensitive_severity: Media
+    non_sensitive_description: >
+      Esta cookie no parece ser de autenticación o sesión, pero como buena
+      práctica general toda cookie debería marcarse como Secure para
+      evitar que se transmita por HTTP sin cifrar. El riesgo aquí es
+      menor que en una cookie de sesión, ya que no compromete
+      directamente la identidad del usuario.
 
   - name: HttpOnly
     severity: Alta
@@ -175,6 +202,13 @@ cookie_flags:
       sin conocer su contraseña (Session Hijacking).
     recommendation: >
       Añadir el flag HttpOnly a toda cookie de sesión.
+    non_sensitive_severity: Media
+    non_sensitive_description: >
+      Esta cookie no parece ser de autenticación o sesión, pero como buena
+      práctica general se recomienda añadir HttpOnly para reducir la
+      superficie expuesta a JavaScript en el navegador. Al no ser una
+      cookie de autenticación, el riesgo de que su exposición comprometa
+      la identidad del usuario es menor.
 
   - name: SameSite
     severity: Media

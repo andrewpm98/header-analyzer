@@ -60,12 +60,12 @@ python main.py https://ejemplo.com --no-llm
 ## Uso — interfaz web
 
 ```bash
-streamlit run app.py
+uvicorn server:app --reload
 ```
 
-Se abrirá en `http://localhost:8501`. Introduce una URL, pulsa
-**Analizar**, revisa los hallazgos por severidad en pantalla y
-descarga el informe en Word.
+Se abrirá en `http://localhost:8000`. Introduce una URL, pulsa
+**Analizar**, revisa los hallazgos por severidad en pantalla (con
+tarjetas expandibles por hallazgo) y descarga el informe en Word.
 
 ---
 
@@ -74,7 +74,12 @@ descarga el informe en Word.
 ```
 header-analyzer/
 ├── main.py                    # Punto de entrada CLI
-├── app.py                     # Interfaz web (Streamlit)
+├── server.py                   # Backend web (FastAPI): expone core/
+│                                 como API JSON para el frontend estático
+├── static/                     # Frontend web (HTML/CSS/JS estático)
+│   ├── index.html
+│   ├── styles.css
+│   └── app.js
 ├── core/
 │   ├── scanner.py              # Hace el GET, extrae cabeceras y cookies
 │   ├── rules.py                 # Compara contra expected_headers.yaml

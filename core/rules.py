@@ -15,6 +15,7 @@ disponible.
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass, field
 from pathlib import Path
 from enum import Enum
@@ -22,6 +23,12 @@ from enum import Enum
 import yaml
 
 from core.scanner import ScanResult
+
+
+# Pesos por severidad + constante de decaimiento de la fórmula de score
+# (ver AnalysisReport.score para la explicación completa).
+SEVERITY_PENALTY_WEIGHTS = {"Alta": 20, "Media": 10, "Baja": 4, "Informativa": 1}
+SCORE_DECAY_K = 90
 
 
 DEFAULT_CONFIG_PATH = Path(__file__).parent.parent / "config" / "expected_headers.yaml"
@@ -84,15 +91,68 @@ class AnalysisReport:
     @property
     def score(self) -> int:
         """
-        Puntuación simple 0-100. No pretende ser una fórmula perfecta,
-        solo dar una cifra rápida para el resumen ejecutivo.
-        Penaliza más las severidades altas.
+        Puntuación 0-100 con rendimientos decrecientes por hallazgo
+        repetido de la misma severidad + decaimiento exponencial global,
+        en vez del clamp lineal original (que hacía que 5+ hallazgos Alta
+        siempre dieran 0, perdiendo toda capacidad de comparación entre
+        sitios "muy malos" y "catastróficos").
+
+        1. Por severidad: contribution_s = weight_s * sqrt(n_s), donde
+           n_s es el nº de hallazgos no-OK de esa severidad. La raíz
+           cuadrada hace que el primer hallazgo de una severidad cueste
+           el peso completo, pero cada hallazgo adicional de la MISMA
+           severidad pese cada vez menos (evita que, ej. 6 cookies sin
+           Secure, hundan el score igual que 6 problemas distintos).
+        2. Se suman las contribuciones de las 4 severidades: R.
+        3. score = 100 * exp(-R / SCORE_DECAY_K): decae exponencialmente
+           en vez de restar y recortar en 0, así que la puntuación es
+           estrictamente decreciente en R y nunca dos sitios distintos
+           empatan en 0 solo por tener "muchos" problemas. La constante
+           90 está calibrada para que 1 solo hallazgo Alta siga dando
+           80/100, igual que con la fórmula lineal anterior.
         """
-        penalty_weights = {"Alta": 20, "Media": 10, "Baja": 4, "Informativa": 1}
-        penalty = sum(
-            penalty_weights[f.severity.value] for f in self.findings if not f.is_ok
+        contributions = 0.0
+        for sev in Severity:
+            n = sum(1 for f in self.findings if not f.is_ok and f.severity == sev)
+            if n:
+                contributions += SEVERITY_PENALTY_WEIGHTS[sev.value] * math.sqrt(n)
+
+        return round(100 * math.exp(-contributions / SCORE_DECAY_K))
+
+    @property
+    def grade(self) -> str:
+        """Letra de grado A-F derivada de `score`, para mostrar junto al número."""
+        s = self.score
+        if s >= 90:
+            return "A"
+        if s >= 75:
+            return "B"
+        if s >= 60:
+            return "C"
+        if s >= 40:
+            return "D"
+        return "F"
+
+    @property
+    def cookie_summary(self) -> tuple[int, int]:
+        """
+        (total_cookies_evaluadas, cookies_sin_ningún_hallazgo). Una cookie
+        cuenta como "sin problemas" solo si TODOS sus flags (Secure/
+        HttpOnly/SameSite) evaluados están OK. Sirve para dejar claro en
+        el resumen ejecutivo que no todas las cookies fallan igual.
+        """
+        cookie_names = {f.cookie_name for f in self.findings if f.is_cookie_finding}
+        total = len(cookie_names)
+        ok_count = sum(
+            1
+            for name in cookie_names
+            if all(
+                f.is_ok
+                for f in self.findings
+                if f.is_cookie_finding and f.cookie_name == name
+            )
         )
-        return max(0, 100 - penalty)
+        return total, ok_count
 
 
 def _load_config(config_path: Path = DEFAULT_CONFIG_PATH) -> dict:
@@ -100,12 +160,23 @@ def _load_config(config_path: Path = DEFAULT_CONFIG_PATH) -> dict:
         return yaml.safe_load(fh)
 
 
-def _get_header_value(headers: dict[str, str], name: str) -> str | None:
-    """Los headers HTTP son case-insensitive; buscamos sin importar mayúsculas."""
-    name_lower = name.lower()
-    for k, v in headers.items():
-        if k.lower() == name_lower:
-            return v
+def _get_header_value(
+    headers: dict[str, str], name: str, aliases: list[str] | None = None
+) -> str | None:
+    """
+    Los headers HTTP son case-insensitive; buscamos sin importar mayúsculas.
+
+    Algunos servicios envían una cabecera equivalente bajo otro nombre
+    (ej. Shopify manda "powered-by" en vez de "X-Powered-By"). `aliases`
+    permite declarar esas variantes en el YAML (campo `aliases` de la
+    regla) sin tocar código: se prueba primero el nombre principal y,
+    si no aparece, cada alias en orden.
+    """
+    for candidate in [name, *(aliases or [])]:
+        candidate_lower = candidate.lower()
+        for k, v in headers.items():
+            if k.lower() == candidate_lower:
+                return v
     return None
 
 
@@ -147,6 +218,42 @@ def _check_forbidden_substrings(value: str | None, params: dict) -> tuple[Status
     return Status.OK, value
 
 
+def _check_csp_must_restrict_scripts(value: str | None, params: dict) -> tuple[Status, str | None, str | None]:
+    """
+    Específico para Content-Security-Policy: no basta con que la cabecera
+    exista, tiene que restringir realmente el origen de los scripts. Una
+    CSP sin 'script-src' ni 'default-src' no impone ninguna restricción
+    y da una falsa sensación de seguridad.
+    """
+    if value is None:
+        return Status.MISSING, None, None
+
+    directives = [d.strip().lower() for d in value.split(";") if d.strip()]
+    has_restricting_directive = any(
+        d.startswith("script-src") or d.startswith("default-src") for d in directives
+    )
+
+    if not has_restricting_directive:
+        return (
+            Status.MISCONFIGURED,
+            value,
+            "La cabecera Content-Security-Policy está presente, pero no "
+            "define ninguna directiva 'script-src' ni 'default-src', por lo "
+            "que no restringe en absoluto el origen desde el que se pueden "
+            "cargar scripts. La política existe solo de nombre: no aporta "
+            "ninguna protección real frente a ataques de Cross-Site "
+            "Scripting (XSS).",
+        )
+
+    forbidden = params.get("forbidden", [])
+    lowered = value.lower()
+    for bad in forbidden:
+        if bad.lower() in lowered:
+            return Status.MISCONFIGURED, value, None
+
+    return Status.OK, value, None
+
+
 def _check_min_max_age(value: str | None, params: dict) -> tuple[Status, str | None]:
     """Específico para Strict-Transport-Security: max-age=NNN; includeSubDomains"""
     if value is None:
@@ -180,6 +287,7 @@ CHECK_FUNCTIONS = {
     "allowed_values": _check_allowed_values,
     "forbidden_substrings": _check_forbidden_substrings,
     "min_max_age": _check_min_max_age,
+    "csp_must_restrict_scripts": _check_csp_must_restrict_scripts,
 }
 
 
@@ -189,18 +297,45 @@ def _evaluate_header_rule(rule: dict, headers: dict[str, str]) -> Finding:
     check_name = rule["check"]
     params = rule.get("params", {})
 
-    current_value = _get_header_value(headers, name)
+    current_value = _get_header_value(headers, name, rule.get("aliases"))
     check_fn = CHECK_FUNCTIONS[check_name]
-    status, value = check_fn(current_value, params)
+    result = check_fn(current_value, params)
+
+    # La mayoría de los checks devuelven (status, value). Algunos, como
+    # csp_must_restrict_scripts, necesitan explicar un motivo concreto
+    # distinto de la descripción genérica del YAML, y devuelven un tercer
+    # elemento opcional con esa descripción específica.
+    if len(result) == 3:
+        status, value, description_override = result
+    else:
+        status, value = result
+        description_override = None
 
     return Finding(
         header_name=name,
         status=status,
         severity=severity,
         current_value=value,
-        description=rule["description"].strip(),
+        description=description_override or rule["description"].strip(),
         recommendation=rule["recommendation"].strip(),
     )
+
+
+SENSITIVE_COOKIE_NAME_SUBSTRINGS = [
+    "session", "sess", "token", "auth", "csrf", "sid", "login",
+]
+
+
+def _is_sensitive_cookie(name: str) -> bool:
+    """
+    Heurística simple por nombre: si la cookie parece de sesión/
+    autenticación, el riesgo de que le falte Secure/HttpOnly es mucho
+    mayor (robo de sesión) que el de una cookie cualquiera (ej. de
+    preferencias, idioma, moneda...), que no compromete la identidad
+    del usuario.
+    """
+    name_lower = name.lower()
+    return any(sub in name_lower for sub in SENSITIVE_COOKIE_NAME_SUBSTRINGS)
 
 
 def _evaluate_cookie_rules(cookie_rules: list[dict], scan: ScanResult) -> list[Finding]:
@@ -217,9 +352,10 @@ def _evaluate_cookie_rules(cookie_rules: list[dict], scan: ScanResult) -> list[F
         return findings
 
     for cookie in scan.cookies:
+        is_sensitive = _is_sensitive_cookie(cookie.name)
+
         for rule in cookie_rules:
             flag_name = rule["name"]
-            severity = Severity(rule["severity"])
 
             if flag_name == "Secure":
                 ok = cookie.has_secure
@@ -233,13 +369,25 @@ def _evaluate_cookie_rules(cookie_rules: list[dict], scan: ScanResult) -> list[F
             else:
                 continue
 
+            # Para cookies no sensibles, algunas reglas (Secure/HttpOnly)
+            # definen una severidad/descripción alternativa más suave en
+            # el YAML (non_sensitive_severity/non_sensitive_description).
+            # Si la regla no las define (ej. SameSite), se usa siempre la
+            # severidad/descripción por defecto, sin importar el nombre.
+            if not is_sensitive and rule.get("non_sensitive_severity"):
+                severity = Severity(rule["non_sensitive_severity"])
+                description = rule["non_sensitive_description"].strip()
+            else:
+                severity = Severity(rule["severity"])
+                description = rule["description"].strip()
+
             findings.append(
                 Finding(
                     header_name=f"Set-Cookie[{flag_name}]",
                     status=Status.OK if ok else Status.MISSING,
                     severity=severity,
                     current_value=current,
-                    description=rule["description"].strip(),
+                    description=description,
                     recommendation=rule["recommendation"].strip(),
                     is_cookie_finding=True,
                     cookie_name=cookie.name,

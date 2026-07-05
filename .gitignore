@@ -6,5 +6,4 @@ venv/
 outputs/
 *.docx
 !templates/*.docx
-.streamlit/
 .claude/settings.local.json

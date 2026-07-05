@@ -1,0 +1,90 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>HeaderScan — Analizador de cabeceras de seguridad HTTP</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+
+<div class="page">
+
+  <header class="topbar">
+    <div class="brand">
+      <span class="logo-mark"></span>
+      <span class="wordmark">HeaderScan</span>
+    </div>
+    <div class="topbar-right">
+      <span class="topbar-link">Documentación</span>
+      <span class="topbar-version">v1.0</span>
+    </div>
+  </header>
+
+  <main class="content">
+    <div class="column">
+
+      <div class="heading">
+        <h1>Analizador de cabeceras de seguridad HTTP</h1>
+        <p>Introduce una URL para auditar sus cabeceras de seguridad y obtener un informe detallado.</p>
+      </div>
+
+      <div class="input-row">
+        <input id="url-input" type="text" placeholder="https://ejemplo.com" autocomplete="off" spellcheck="false" value="https://ejemplo.com" />
+        <button id="analyze-btn" class="btn-primary">Analizar</button>
+      </div>
+      <div id="input-error" class="input-error" hidden></div>
+
+      <div id="loading-section" class="loading-section" hidden>
+        <div class="spinner"></div>
+        <div id="loading-text" class="loading-text">Analizando…</div>
+      </div>
+
+      <div id="results-section" class="results-section" hidden>
+
+        <div class="score-row">
+          <div class="score-gauge">
+            <svg width="112" height="112" viewBox="0 0 112 112">
+              <circle cx="56" cy="56" r="48" fill="none" stroke="var(--ring-track)" stroke-width="9"/>
+              <circle id="score-ring" cx="56" cy="56" r="48" fill="none" stroke-width="9" stroke-linecap="round"
+                      stroke-dasharray="301.6" stroke-dashoffset="301.6"
+                      transform="rotate(-90 56 56)"/>
+            </svg>
+            <div class="score-gauge-text">
+              <span id="score-number">0</span>
+              <span class="score-caption">/ 100</span>
+            </div>
+          </div>
+          <div class="score-summary">
+            <div class="score-summary-top">
+              <span id="score-label" class="score-label"></span>
+              <span id="score-grade" class="score-grade"></span>
+            </div>
+            <div id="summary-text" class="summary-text"></div>
+            <div id="scan-caption" class="scan-caption"></div>
+          </div>
+        </div>
+
+        <div class="findings-header">
+          <span class="findings-eyebrow">Hallazgos</span>
+          <button id="download-btn" class="btn-outline">Descargar informe (.docx)</button>
+        </div>
+
+        <div id="findings-groups"></div>
+
+        <div class="footer-row">
+          <button id="reset-btn" class="btn-link">Analizar otra URL</button>
+        </div>
+
+      </div>
+
+    </div>
+  </main>
+
+</div>
+
+<script src="/app.js"></script>
+</body>
+</html>
