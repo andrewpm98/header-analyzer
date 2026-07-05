@@ -10,6 +10,8 @@ mismo formato que un informe de pentest.
 Construido como práctica del Máster en Ciberseguridad & IA, aplicando
 lo trabajado en las sesiones de HTTP/HTTPS/TLS y forense de red.
 
+Repositorio: [github.com/andrewpm98/header-analyzer](https://github.com/andrewpm98/header-analyzer)
+
 ---
 
 ## ⚠️ Uso responsable
