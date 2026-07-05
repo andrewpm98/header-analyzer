@@ -44,6 +44,23 @@ cp .env.example .env
 > y recomendaciones predefinidas (igual de correctas, pero con prosa
 > fija en vez de redactada dinámicamente por un LLM).
 
+### Sobre la API key y este repositorio
+
+El fichero `.env` con tu API key real **nunca se sube a GitHub** (está
+en `.gitignore` a propósito). Lo único que hay en el repositorio
+público es `.env.example`, la plantilla sin secretos. Esto significa
+que, si clonas este repo, el modo IA estará desactivado hasta que
+generes tu propia key y la pongas en tu `.env` local:
+
+- Anthropic (Claude): https://console.anthropic.com/
+- Google Gemini (gratis, recomendado para empezar):
+  https://aistudio.google.com/app/apikey — genera la key directamente
+  ahí (no desde un proyecto de Google Cloud existente) para asegurarte
+  cupo gratuito activo.
+
+Sin ese paso, la herramienta sigue siendo completamente funcional:
+simplemente usa el modo fallback descrito arriba.
+
 ---
 
 ## Uso — línea de comandos
